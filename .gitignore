@@ -1,6 +1,4 @@
-/.mvn
-/mvnw
-/mvnw.cmd
-/pom.xml
-/src
-/target
+/target/
+.DS_Store
+.idea/
+*.iml

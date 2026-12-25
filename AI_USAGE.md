@@ -12,90 +12,306 @@ All outputs were gated by explicit human stop points: design synthesis before sp
 ### How `DESIGN.md` Was Produced
 `DESIGN.md` was authored iteratively from a sanitized plain-text excerpt of the feature requirements under direct human guidance. Architectural options and failure modes (`D1`–`D7`) were reviewed explicitly, human overrides were folded in, and the resulting document was audited line-by-line against the specification (including restoring fair locking, right-sizing offering capacity for reviewer ergonomics, documenting limitations/risks, and making `MockMvc` slice tests required) before being locked as `Final (ready for implementation)` as the single source of truth prior to code generation.
 
+### Privacy & Hygiene Note
+No raw PDFs, secrets, credentials, tokens, or local machine paths are included anywhere in this log or in the quoted prompts below.
+
 ---
 
 ## 2. Summary Table
 
-| # | Engineering Activity | Tool | Disposition | Files / Decisions Informed | Verification Method |
+| # | Engineering Activity | Tool | Disposition (Accepted / Edited / Rejected) | Files / Decisions Informed | Verification Method |
 | :---: | :--- | :--- | :--- | :--- | :--- |
-| 1 | Requirements triage, tradeoff framing & gated prompt design | Gemini | Accepted | Problem scope, explicit non-goals, gated workflow prompts | Human review |
-| 2 | Draft problem statement, behavioral checklist & `D1`–`D7` tradeoff analysis | Antigravity | Revised via human decisions | Locked `D1:A`, `D2` (refined), `D3:A+C2`, `D4` (`LinkedHashSet`), `D5:A`, `D6` (HTTP adapter), `D7:A` | Human review at stop gate |
-| 3 | Author `DESIGN.md` (v1) | Antigravity | Revised after audit | `DESIGN.md` | Human line-by-line audit |
-| 4 | Spec audit fixes (fair lock, capacity `2`, §8 risks, required `MockMvc`, final status) | Antigravity | Accepted | `DESIGN.md` (§2, §6, §7, §8, §9) | Re-read & section cross-reference check (`grep`) |
-| 5 | Maven scaffolding & pure core + thin Spring adapter (15 Java files) | Antigravity | Accepted (toolchain substituted with approval) | `pom.xml`, `mvnw`, `mvnw.cmd`, `.mvn/wrapper/maven-wrapper.properties`, `src/main/resources/application.properties`, `EnrollmentApplication.java`, `domain/*`, `repository/*`, `service/*`, `web/*` | `./mvnw -B test-compile` → `BUILD SUCCESS` (15 source files, release 21) |
-| 6 | Controller code-review fix (`@RequestBody(required = false)`) | Antigravity | Accepted | `src/main/java/com/enrollment/web/OfferingController.java` | `./mvnw -B test-compile` → `BUILD SUCCESS` (`1.136 s`) |
-| 7 | JUnit 5 unit, concurrency, `MockMvc`, and integration test suite | Antigravity | Revised after test failure | `OfferingEnrollmentServiceTest.java`, `OfferingEnrollmentConcurrencyTest.java`, `OfferingControllerTest.java`, `EnrollmentApplicationIntegrationTest.java` | `./mvnw -B test` (35/36 → fixed empty-set assertion → 36/36 `BUILD SUCCESS`) |
-| 8 | Add concurrent duplicate-enroll tests (open seat & full offering) | Antigravity | Accepted | `src/test/java/com/enrollment/service/OfferingEnrollmentConcurrencyTest.java` | `./mvnw -B test` → `38/38` `BUILD SUCCESS` (`3.918 s`) |
-| 9 | Reviewer-friendly `README.md` & workspace hygiene cleanup | Antigravity | Revised after hygiene scan | `README.md`, `AI_USAGE.md` | Workspace `grep` hygiene scan |
+| 1 | Requirements triage, tradeoff framing & gated prompt design | Gemini | **Accepted** (architecture/workflow); **Edited** (pre-seed fallback framing); **Rejected** (client-supplied prereqs, learner CRUD) | Bounded scope, non-goals, stop-gated prompts | Human cross-check against specification |
+| 2 | Problem statement, behavioral checklist & `D1`–`D7` tradeoffs | Antigravity | **Accepted** (`D1:A`, `D3:A`, `D5:A`, `D7:A`); **Edited** (`D2`, `D4`); **Rejected** (`D3:C1`, `D6:A`) | Locked `D1`–`D7` design decisions | Human review at stop gate |
+| 3 | Initial `DESIGN.md` draft (v1) | Antigravity | **Accepted** (core contracts & seed table); **Rejected / Flagged** (non-fair lock, capacity `5`, missing §8, optional `MockMvc`) | `DESIGN.md` (v1) | Human line-by-line audit |
+| 4 | `DESIGN.md` audit fixes, Limitations (§8) & finalization | Antigravity | **Accepted** (all fixes & final status); **Deferred** (Git commit — no `.git` repo) | `DESIGN.md` (Header, §2, §6, §7, §8, §9) | Re-read & section cross-reference check (`grep`) |
+| 5 | Maven scaffolding & implementation (15 Java files) | Antigravity | **Accepted** (structure, pure core, toolchain substitution, thin web adapter); **Edited** (flagged dead `request == null` guard) | `pom.xml`, `mvnw`, `mvnw.cmd`, `.mvn/wrapper/maven-wrapper.properties`, `application.properties`, `EnrollmentApplication.java`, `domain/*`, `repository/*`, `service/*`, `web/*` | `./mvnw -B test-compile` → `BUILD SUCCESS` (15 files, release 21) |
+| 6 | Controller code-review fix (`@RequestBody(required = false)`) | Antigravity | **Accepted** | `src/main/java/com/enrollment/web/OfferingController.java` | `./mvnw -B test-compile` → `BUILD SUCCESS` (`1.136 s`) |
+| 7 | JUnit 5 unit, concurrency, `MockMvc` & integration test suite | Antigravity | **Edited** (fixed empty-set AssertJ failure; flagged missing concurrent duplicate-enroll tests) | `OfferingEnrollmentServiceTest.java`, `OfferingEnrollmentConcurrencyTest.java`, `OfferingControllerTest.java`, `EnrollmentApplicationIntegrationTest.java` | `./mvnw -B test` → `35/36` → fixed → `36/36` `BUILD SUCCESS` (`3.725 s`) |
+| 8 | Concurrent duplicate-enroll tests (open seat & full offering) | Antigravity | **Accepted** | `src/test/java/com/enrollment/service/OfferingEnrollmentConcurrencyTest.java` | `./mvnw -B test` → `38/38` `BUILD SUCCESS` (`3.918 s`) |
+| 9 | `README.md` walkthrough & workspace hygiene audit | Antigravity | **Accepted** (structure, API table, `curl` walkthrough); **Rejected / Replaced** (local JDK path in `README.md`) | `README.md`, `AI_USAGE.md` | Workspace `grep` hygiene scan; manual `curl` `[PENDING HUMAN REVIEW]` |
 
 ---
 
 ## 3. Detailed Chronological Record
 
-### Milestone 1 — Requirements Framing & Gated Design Analysis
-- Using Gemini, requirements were triaged into a sanitized plain-text specification with bounded scope and explicit non-goals, and prompts were structured with explicit stop gates.
-- Antigravity produced a 1-paragraph problem statement, behavioral checklist, non-goals, and architectural tradeoff matrix (`D1`–`D7`) without creating any files or code.
+### Entry 1 — Requirements Triage, Tradeoff Framing & Gated Prompt Design (Gemini)
 
-### Milestone 2 — Design Decisions Locked & Initial `DESIGN.md`
-Human decisions locked before drafting:
-- **D1 (`A`):** Gate eligibility at enrollment/waitlist join and re-check at promotion using **Skip-and-Retain**.
-- **D2 (refined `A`):** Model `Learner(learnerId, completedCourses)`, `LearnerRepository`, and a pure non-blocking `PrerequisiteEvaluator`. Pre-seed 10 sample learners (`L-101`–`L-110`: 7 eligible, 3 ineligible) for the runnable HTTP runtime, explicitly documented as an intentional fallback tradeoff rather than a baseline requirement.
-- **D3 (`A` + `C2`):** Java 21 `sealed interface` outcomes (`EnrollResult`, `DropResult`) supporting drops from both active enrollment and the waitlist.
-- **D4 (refined `A`):** `LinkedHashSet<String>` for **both** `enrolled` and `waitlist` for deterministic snapshot ordering.
-- **D5 (`A`):** Single fair `ReentrantLock(true)` guarding the offering aggregate.
-- **D6 (override):** Keep `domain`, `repository`, and `service` pure (zero Spring annotations) and expose three endpoints via a thin Spring Boot Web adapter with exhaustive `switch` mapping to HTTP `200`, `400`, `404`, `409`, and `422`.
-- **D7 (`A`):** Reject `null`/blank learner IDs, trim surrounding whitespace, preserve case sensitivity.
+- **Prompt Used**
+  <details><summary>Prompt Used</summary>
 
-### Milestone 3 — Human Audit Catches on `DESIGN.md`
-During line-by-line review of the initial `DESIGN.md`, the following issues were caught and fixed:
-1. **Dropped lock fairness (§6 & §7):** Initial draft wrote `new ReentrantLock()` instead of `new ReentrantLock(true)`. Restored fair locking and documented starvation prevention under contention.
-2. **Oversized seed capacity (Header & §2):** Initial draft used capacity `5`. Right-sized `CS-301-FALL` capacity back to `2` so reviewers hit the waitlist on the 3rd `curl` call (`L-103`).
-3. **Missing limitations section & test matrix numbering:** Added **Section 8: Limitations & Follow-Up Risks** and renumbered **Planned Automated Test Matrix** to **Section 9**.
-4. **Finalization fixes:** Changed `MockMvc` slice tests in §9 from optional to required (with isolated state per test) and updated header status to `Final (ready for implementation)`.
-5. **Deferred commit:** A requested Git commit of `DESIGN.md` was not executed because no `.git` repository existed in the workspace; `git init` was not run unprompted.
+  Asked Gemini to triage fallback requirements and non-goals from the sanitized specification, evaluate service/HTTP vs. CLI and concurrency tradeoffs, challenge whether pre-seeded learners were required by the specification, and structure stop-gated prompts for Antigravity.
 
-### Milestone 4 — Maven Scaffolding & Implementation (Stop-Gated Before Tests)
-Created `pom.xml` (Spring Boot `3.4.5`, Java `21`, `spring-boot-starter-web`, `spring-boot-starter-test`), Maven Wrapper (`mvnw`, `mvnw.cmd`, `.mvn/wrapper/maven-wrapper.properties`), `src/main/resources/application.properties`, and 15 Java source files:
-- Entrypoint: `src/main/java/com/enrollment/EnrollmentApplication.java`
-- `domain/`: `CourseOfferingConfig.java`, `DropResult.java`, `EnrollResult.java`, `Learner.java`, `OfferingSnapshot.java`
-- `repository/`: `LearnerRepository.java`, `InMemoryLearnerRepository.java`
-- `service/`: `OfferingEnrollmentService.java`, `PrerequisiteEvaluator.java`
-- `web/`: `ActionResponses.java`, `LearnerActionRequest.java`, `OfferingConfig.java`, `OfferingController.java`, `OfferingExceptionHandler.java`
+  </details>
+- **AI Response / Summary**
+  Defined a bounded single-offering scope with explicit non-goals, contrasted pre-seeded in-memory learners against client-supplied prerequisite payloads and learner CRUD endpoints, and recommended a pure Java 21 core with a thin HTTP adapter and focused concurrency tests.
+- **Disposition (`Accepted` / `Edited` / `Rejected`)**
+  - **Accepted:** Pure Java 21 core + thin HTTP adapter direction and stop-gated workflow.
+  - **Edited:** Filtered out unnecessary logistical clarification questions and approved pre-seeded learners strictly as a documented runtime fallback tradeoff (not used in unit tests).
+  - **Rejected:** Client-supplied prerequisite payloads and out-of-scope learner CRUD APIs.
+- **How Resulting Work Was Verified**
+  Human cross-check against the specification; sanitized plain-text excerpt used to start Antigravity (Entry 2).
 
-*Toolchain note:* The host default JVM was JDK 8 without Maven, and system Homebrew required full Xcode to build `openjdk@21` from source on that configuration. With user approval, a prebuilt OpenJDK 21 distribution and Apache Maven 3.9.9 were installed in user space (outside the repository), `./mvnw` was generated via `mvn wrapper:wrapper`, and `./mvnw -B test-compile` succeeded (`BUILD SUCCESS`, 15 source files compiled with release `21`, zero test sources yet).
+---
 
-### Milestone 5 — Code Review Catch: Dead `request == null` Guard
-- **Finding:** `OfferingController` checked `request == null` while using default `@RequestBody` (`required = true`), making the null branch unreachable for missing request bodies.
-- **Fix:** Updated both `enroll` and `drop` in `src/main/java/com/enrollment/web/OfferingController.java` to `@RequestBody(required = false)` so missing body, JSON `null`, empty `{}`, and malformed JSON (handled by `OfferingExceptionHandler`) all return `400 Bad Request` with `outcome: "INVALID_REQUEST"`.
-- **Verification:** Re-ran `./mvnw -B test-compile` → `BUILD SUCCESS` (`1.136 s`).
+### Entry 2 — Problem Statement, Behavioral Checklist & `D1`–`D7` Tradeoffs (Antigravity)
 
-### Milestone 6 — Initial Automated Test Suite & Assertion Fix
-Created four JUnit 5 test classes aligned with `DESIGN.md` §9:
-- `src/test/java/com/enrollment/service/OfferingEnrollmentServiceTest.java` (19 tests)
-- `src/test/java/com/enrollment/service/OfferingEnrollmentConcurrencyTest.java` (initially 2 tests)
-- `src/test/java/com/enrollment/web/OfferingControllerTest.java` (`@WebMvcTest` + `@MockitoBean`, 14 tests)
-- `src/test/java/com/enrollment/web/EnrollmentApplicationIntegrationTest.java` (`@SpringBootTest` + `@AutoConfigureMockMvc`, 1 test)
+- **Prompt Used**
+  <details><summary>Prompt Used</summary>
 
-- **Catch during first run:** 35/36 tests passed; 1 failure in `OfferingEnrollmentConcurrencyTest.assertInvariants` because AssertJ's `doesNotContainAnyElementsOf(waitlistSet)` throws `IllegalArgumentException` when concurrent drops drain `waitlistSet` to empty.
-- **Fix:** Replaced with `Collections.disjoint(enrolledSet, waitlistSet)` (test-only change; no production code modified).
-- **Verification:** Re-ran `./mvnw -B test` → `Tests run: 36, Failures: 0, Errors: 0, Skipped: 0` (`BUILD SUCCESS`, `3.725 s`).
+  ```text
+  Act as a Staff Java Engineer helping me produce a concise technical design specification (`DESIGN.md`) for a bounded backend feature in Java 21 (Maven). Do NOT write code or create files yet.
 
-### Milestone 7 — Review Catch: Missing Concurrent Duplicate-Enroll Tests
-- **Finding:** Concurrency coverage did not test 12 threads simultaneously enrolling the **same** eligible learner.
-- **Fix:** Added two tests to `OfferingEnrollmentConcurrencyTest.java` using `CountDownLatch` start barriers:
-  - `concurrentDuplicateEnrollWhenSeatOpenProducesOneEnrolledAndElevenAlreadyEnrolled` (`1` `Enrolled`, `11` `AlreadyEnrolled`, `enrolledCount == 1`)
-  - `concurrentDuplicateEnrollWhenFullProducesOneWaitlistedAndElevenAlreadyWaitlisted` (`1` `Waitlisted(position=1)`, `11` `AlreadyWaitlisted(position=1)`, `waitlist.size() == 1`)
-- **Verification (latest `./mvnw -B test` Surefire results):**
+  ### Sanitized Requirements
+  - Feature: Implement enrollment, dropping, and FIFO waitlist promotion for one course offering using a minimal service or CLI prototype with an in-memory store.
+  - Core Rules & Acceptance Criteria:
+    1. A learner may enroll only once. Enrollment succeeds when capacity remains and the learner satisfies the stated prerequisite rule.
+    2. When full, an eligible learner joins the waitlist once; duplicate enrollment requests must not create duplicate records.
+    3. Dropping an enrolled learner opens a seat and promotes the earliest eligible waitlisted learner according to a documented eligibility policy.
+    4. State the prerequisite and waitlist assumptions—specifically whether an ineligible learner is skipped or remains waiting—and apply that policy consistently; ineligible learners are never enrolled or promoted.
+    5. Invalid requests and duplicate drops return clear results without corrupting enrollment, capacity, or waitlist state.
+    6. Automated tests must cover available capacity, full capacity, duplicate requests, FIFO promotion, prerequisite failure, invalid or repeated drops, and a focused concurrency test where practical.
+  - Scope Boundaries:
+    - Implement only one offering's enrollment, drop, and waitlist-promotion slice.
+    - Do NOT add a frontend, course catalog, payments, identity integrations, multi-term registration, deployment, a new database, or a configurable policy engine.
 
-| Test Class | Tests run | Failures | Errors | Skipped | Time |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| `com.enrollment.service.OfferingEnrollmentServiceTest` | 19 | 0 | 0 | 0 | 0.033 s |
-| `com.enrollment.service.OfferingEnrollmentConcurrencyTest` | 4 | 0 | 0 | 0 | 0.054 s |
-| `com.enrollment.web.OfferingControllerTest` | 14 | 0 | 0 | 0 | 0.337 s |
-| `com.enrollment.web.EnrollmentApplicationIntegrationTest` | 1 | 0 | 0 | 0 | 1.553 s |
-| **Total** | **38** | **0** | **0** | **0** | **3.918 s** |
+  ### Task
+  Based strictly on the specification above, produce two things and STOP for my review:
+  1. Synthesized Problem Statement & Behavioral Checklist: A crisp, 1-paragraph problem statement suitable for Section 1 of `DESIGN.md`, plus a bulleted checklist of every behavioral requirement and non-goal we must satisfy.
+  2. Architectural Tradeoff Analysis: Concise options, pros, and failure modes for decisions so I can lock them before you write `DESIGN.md`
+  ```
 
-### Milestone 8 — `README.md`, Hygiene Audit & Unverified Paths
-- Created `README.md` with overview/links, prerequisites, build/run commands, API quick reference & seeded learner table, and a 15-step `curl` walkthrough (no Docker, cloud deployment, or CI sections).
-- **Hygiene catch:** A workspace scan flagged a machine-specific JDK path in `README.md`; replaced it with the portable placeholder `export JAVA_HOME=/path/to/jdk-21` before finalizing this log.
-- **Unverified manually:** The agent did **not** start the live server with `./mvnw spring-boot:run` or execute the manual `curl` walkthrough against port `8080`. HTTP endpoint behavior, status-code mapping, JSON shapes, and the seeded runtime offering wiring were verified programmatically via `MockMvc` (`OfferingControllerTest` and `EnrollmentApplicationIntegrationTest`).
+  </details>
+- **AI Response / Summary**
+  Returned a 1-paragraph problem statement, behavioral checklist, explicit non-goals, and a 7-decision tradeoff matrix (`D1` waitlist eligibility policy, `D2` prerequisite boundary, `D3` result contract & drop semantics, `D4` in-memory collections, `D5` concurrency strategy, `D6` runtime entrypoint shape, `D7` input validation & normalization) without writing any files or code.
+- **Disposition (`Accepted` / `Edited` / `Rejected`)**
+  - **Accepted:** `D1:A` (gate at join + skip-and-retain on promotion), `D3:A` (Java 21 `sealed interface` results), `D5:A` (single fair `ReentrantLock(true)`), `D7:A` (trim whitespace, reject null/blank, case-sensitive equality).
+  - **Edited:** `D2` refined from a bare `Predicate<String>` to `Learner(learnerId, completedCourses)`, `LearnerRepository`, and pure `PrerequisiteEvaluator` plus 10 pre-seeded runtime learners; `D4` refined to `LinkedHashSet<String>` for **both** `enrolled` and `waitlist`.
+  - **Rejected:** `D3:C1` (enrolled-only drops) in favor of `C2` supporting waitlist drops via distinct sealed outcomes; `D6:A` (service/library-only entrypoint) in favor of wrapping the pure service in a thin 3-endpoint Spring Boot Web adapter.
+- **How Resulting Work Was Verified**
+  Human review at the stop gate before authorizing `DESIGN.md` drafting; zero files or code created during this step.
+
+---
+
+### Entry 3 — Initial `DESIGN.md` Draft (v1) (Antigravity)
+
+- **Prompt Used**
+  <details><summary>Prompt Used</summary>
+
+  ```text
+  problem statement and non-goals look accurate.
+  Before you draft `DESIGN.md`, following are my decisions
+  1. D1 — Accept A
+  2. D2 — Refine A
+     - Instead of a bare `Predicate<String>`, model `Learner(learnerId, completedCourses)` looked up via a `LearnerRepository` interface, evaluated by a pure, non-blocking `PrerequisiteEvaluator` (`completedCourses.containsAll(requiredPrerequisites)`).
+     - For the runnable HTTP runtime, pre-seed an in-memory `InMemoryLearnerRepository` with 10 sample learners (`L-101` through `L-110`: 7 eligible, 3 ineligible) for offering `CS-301-FALL` (capacity `5`, prerequisites `CS-101`, `CS-201`). Unit tests will instantiate fresh isolated repositories.
+     - Important: Explicitly document in `DESIGN.md` why pre-seeding is an intentional fallback tradeoff (keeps the API authoritative and testable via `curl` without adding out-of-scope learner CRUD endpoints or trusting client-supplied prerequisite payloads) rather than a baseline requirement.
+  3. D3 — Accept A, Override C1 -> C2 (Support Waitlist Drops)
+  4. D4 — Refine A (`LinkedHashSet` for Both Sets)
+     - Use `LinkedHashSet<String>` for both `enrolled` and `waitlist` so snapshot output is deterministic across runs and tests.
+  5. D5 — Accept A
+  6. D6 — Override A
+     - Keep `domain`, `repository`, and `service` pure, framework-agnostic (zero Spring annotations).
+     - Wrap the service in a thin Spring Boot Web adapter exposing only three endpoints: `POST /api/offering/enroll`, `POST /api/offering/drop`, and `GET /api/offering`. The controller will use exhaustive `switch` expressions on the sealed results to map directly to HTTP status codes (`200`, `400`, `404`, `409`, `422`).
+     - Update the Problem Statement in 1 lightly to reflect this pure-service + thin-HTTP boundary while preserving all non-goals.
+  7. D7 — Accept A
+
+  ### Task
+  Create `DESIGN.md` in the repository root covering these sections concisely and proportionately to a single-offering slice:
+  1. Overview, Problem Statement & Service Boundary (including explicit Non-Goals)
+  2. Domain Model, Data Structures & Pre-Seeded Learner Design (with the 10-learner seed table and rationale)
+  3. Service Contract (`sealed interface` outcomes) & Thin HTTP API Mapping (`200`/`400`/`404`/`409`/`422`)
+  4. Formal Enrollment & Capacity Invariants (ensure the work-conserving invariant reflects Skip-and-Retain: when seats are open, no *currently eligible* learner remains waitlisted)
+  5. Prerequisite & Waitlist Promotion Policy
+  6. Concurrency & Persistence Approach
+  7. Key Assumptions & Tradeoffs
+  ```
+
+  </details>
+- **AI Response / Summary**
+  Created `DESIGN.md` (v1) in the repository root with all 7 requested sections plus a Section 8 test matrix, including the `EnrollResult`/`DropResult` sealed contracts, active-set-before-repository drop order, `404` (`LearnerNotFound`) vs. `409` (`NotActive`) mapping, Skip-and-Retain formal invariant, and the 10-learner seed table (`L-101`–`L-110`).
+- **Disposition (`Accepted` / `Edited` / `Rejected`)**
+  - **Accepted:** Sealed result types, active-set-before-repository drop order, `409` duplicate/not-active mapping, and the 10-learner seed table covering all three prerequisite-failure cases.
+  - **Rejected / Flagged for Audit:** Draft silently reverted to non-fair `new ReentrantLock()`, carried capacity `5` (slow for manual `curl` review), omitted a dedicated Limitations & Follow-Up Risks section, and marked `MockMvc` slice tests as optional.
+- **How Resulting Work Was Verified**
+  Human line-by-line audit of `DESIGN.md` (v1) identifying the four items fixed in Entry 4.
+
+---
+
+### Entry 4 — `DESIGN.md` Audit Fixes, Limitations (§8) & Finalization (Antigravity)
+
+- **Prompt Used**
+  <details><summary>Prompt Used</summary>
+
+  **Follow-up prompt A (audit fixes):**
+  ```text
+  address below review items:
+  1. Restore fair locking (Section 6): You dropped fairness in `new ReentrantLock()`. Update Section 6 to `new ReentrantLock(true)` as locked in D5, and note why fair ordering prevents thread starvation under contention.
+  2. Right-size startup seed data for reviewer ergonomics:
+     - Bring offering `CS-301-FALL` capacity back to `2` (instead of `5`) so a reviewer reaches the waitlist on the 3rd `curl` call rather than the 6th.
+  ```
+
+  **Follow-up prompt B (limitations section):**
+  ```text
+  Now add a Section 8: Limitations & Follow-Up Risks (Keep it concise and grounded) to `DESIGN.md` and renumber `Planned Automated Test Matrix` to Section 9.
+  ```
+
+  **Follow-up prompt C (finalization):**
+  ```text
+  Apply below quick final fixes to `DESIGN.md` and commit it as our approved spec:
+  1. Make HTTP slice tests required: Change Item 9 from `(optional MockMvc)` to required (`MockMvc`), and note that each test uses isolated service state so tests remain order-independent.
+  2. Finalize status: Change the header `Status` from `Draft (decisions locked)` to `Final (ready for implementation)`.
+  ```
+
+  </details>
+- **AI Response / Summary**
+  Restored `new ReentrantLock(true)` with starvation-prevention rationale (§6 & §7), updated `CS-301-FALL` capacity from `5` to `2` and adjusted seed mix rationale (Header & §2), added Section 8 (`Limitations & Follow-Up Risks`), renumbered Section 9 (`Planned Automated Test Matrix`), upgraded `MockMvc` slice tests to required with per-test isolation, and set status to `Final (ready for implementation)`. Reported that no `.git` repository existed so no commit was made.
+- **Disposition (`Accepted` / `Edited` / `Rejected`)**
+  - **Accepted:** Fair locking restoration, capacity `2`, §8 Limitations & Follow-Up Risks, §9 required `MockMvc` tests, and `Final` header status.
+  - **Deferred:** Git commit of `DESIGN.md` (workspace had no `.git` directory; agent did not run `git init` unprompted).
+- **How Resulting Work Was Verified**
+  Re-read modified sections and ran `grep -n "Section [0-9]\|§[0-9]" DESIGN.md` to verify no stale section cross-references remained.
+
+---
+
+### Entry 5 — Maven Scaffolding & Implementation (15 Java Files) (Antigravity)
+
+- **Prompt Used**
+  <details><summary>Prompt Used</summary>
+
+  ```text
+  Now act as a Senior Backend Engineer. Treat `DESIGN.md` as the single source of truth. If you deviate from any locked constraint or introduce an unrequested assumption, list every deviation explicitly at the top of your response.
+  Verification & Stop Gate
+  1. Run `./mvnw test-compile` and confirm `BUILD SUCCESS`. List created files and **STOP** for my code review before writing tests.
+  ```
+
+  *(During execution, when asked how to resolve missing JDK 21 and Maven, approved installing OpenJDK 21 and Maven to generate `./mvnw` and run `./mvnw test-compile`.)*
+
+  </details>
+- **AI Response / Summary**
+  Scaffolded `pom.xml` (Spring Boot `3.4.5`, Java `21`, `spring-boot-starter-web`, `spring-boot-starter-test`), Maven Wrapper (`mvnw`, `mvnw.cmd`, `.mvn/wrapper/maven-wrapper.properties`), `src/main/resources/application.properties`, and 15 Java source files:
+  - Entrypoint: `src/main/java/com/enrollment/EnrollmentApplication.java`
+  - `domain/`: `CourseOfferingConfig.java`, `DropResult.java`, `EnrollResult.java`, `Learner.java`, `OfferingSnapshot.java`
+  - `repository/`: `LearnerRepository.java`, `InMemoryLearnerRepository.java`
+  - `service/`: `OfferingEnrollmentService.java`, `PrerequisiteEvaluator.java`
+  - `web/`: `ActionResponses.java`, `LearnerActionRequest.java`, `OfferingConfig.java`, `OfferingController.java`, `OfferingExceptionHandler.java`
+
+  Host default JDK was 8 without Maven, and system Homebrew required full Xcode to build `openjdk@21` from source; installed a prebuilt OpenJDK 21 distribution and Apache Maven 3.9.9 in user space (outside the repo), generated `./mvnw`, and stopped before creating any tests.
+- **Disposition (`Accepted` / `Edited` / `Rejected`)**
+  - **Accepted:** Minimal `pom.xml` dependencies, pure framework-free core packages, fair `ReentrantLock(true)`, user-space JDK 21 + Maven toolchain substitution, and keeping the 6 Spring Web adapter files (`EnrollmentApplication` + `web/*`) after review.
+  - **Edited:** Flagged unreachable `request == null` guard in `OfferingController` (caused by default `@RequestBody(required = true)`) for fix in Entry 6.
+- **How Resulting Work Was Verified**
+  `./mvnw -B test-compile` → `Compiling 15 source files with javac [debug parameters release 21] to target/classes`, `No sources to compile` for tests, **`BUILD SUCCESS`** (`30.944 s`).
+
+---
+
+### Entry 6 — Controller Code-Review Fix (`@RequestBody(required = false)`) (Antigravity)
+
+- **Prompt Used**
+  <details><summary>Prompt Used</summary>
+
+  ```text
+  Code Review fix
+  Remove the dead `request == null` check or explicitly use `@RequestBody(required = false)`—just ensure missing body, empty `{}`, and malformed JSON all return `400 Bad Request` with `outcome: "INVALID_REQUEST"`
+  ```
+
+  </details>
+- **AI Response / Summary**
+  Updated both `enroll` and `drop` handlers in `src/main/java/com/enrollment/web/OfferingController.java` to `@RequestBody(required = false)` so missing body and JSON `null` flow through the live `request == null` branch to `OfferingEnrollmentService`, empty `{}` passes `null` `learnerId`, and malformed JSON hits `OfferingExceptionHandler` — all returning `400 Bad Request` with `outcome: "INVALID_REQUEST"`.
+- **Disposition (`Accepted` / `Edited` / `Rejected`)**
+  - **Accepted:** `@RequestBody(required = false)` change in `OfferingController.java`.
+- **How Resulting Work Was Verified**
+  `./mvnw -B test-compile` → **`BUILD SUCCESS`** (`1.136 s`).
+
+---
+
+### Entry 7 — JUnit 5 Unit, Concurrency, `MockMvc` & Integration Test Suite (Antigravity)
+
+- **Prompt Used**
+  <details><summary>Prompt Used</summary>
+
+  ```text
+  Go ahead with Junit test Suit per design.md
+  Verification & Stop Gate
+  Run `./mvnw -B test` and report exact test counts per class (`Tests run`, `Failures`, `Errors`, `Skipped`). STOP after tests pass so I can review.
+  ```
+
+  </details>
+- **AI Response / Summary**
+  Created 4 JUnit 5 test classes:
+  - `src/test/java/com/enrollment/service/OfferingEnrollmentServiceTest.java` (19 tests)
+  - `src/test/java/com/enrollment/service/OfferingEnrollmentConcurrencyTest.java` (initially 2 tests)
+  - `src/test/java/com/enrollment/web/OfferingControllerTest.java` (`@WebMvcTest` + `@MockitoBean`, 14 tests)
+  - `src/test/java/com/enrollment/web/EnrollmentApplicationIntegrationTest.java` (`@SpringBootTest` + `@AutoConfigureMockMvc`, 1 test)
+
+  First `./mvnw -B test` run finished `35/36` (1 failure): AssertJ's `doesNotContainAnyElementsOf(waitlistSet)` threw `IllegalArgumentException` whenever concurrent drops temporarily drained `waitlistSet` to empty. Replaced with `Collections.disjoint(enrolledSet, waitlistSet)` (test-only fix; zero production code changes).
+- **Disposition (`Accepted` / `Edited` / `Rejected`)**
+  - **Accepted:** All 4 test classes covering `DESIGN.md` §9 requirements and isolated test state.
+  - **Edited:** Fixed empty-set assertion in `OfferingEnrollmentConcurrencyTest.assertInvariants`; subsequent review flagged missing concurrent duplicate-enroll race tests (addressed in Entry 8).
+- **How Resulting Work Was Verified**
+  Re-ran `./mvnw -B test` → `Tests run: 36, Failures: 0, Errors: 0, Skipped: 0` (`BUILD SUCCESS`, `3.725 s`).
+
+---
+
+### Entry 8 — Concurrent Duplicate-Enroll Tests (Antigravity)
+
+- **Prompt Used**
+  <details><summary>Prompt Used</summary>
+
+  ```text
+  In OfferingEnrollmentConcurrencyTest
+  Add the missing concurrent duplicate-enroll test - Fire 12 concurrent threads calling `enroll` for the same eligible learner (a) when a seat is open -> assert exactly 1 `Enrolled`, 11 `AlreadyEnrolled`, `enrolledCount == 1`, and (b) when the offering is already full -> assert exactly 1 `Waitlisted(pos=1)`, 11 `AlreadyWaitlisted(pos=1)`, `waitlist.size() == 1`.
+  ```
+
+  </details>
+- **AI Response / Summary**
+  Added two `CountDownLatch`-synchronized tests to `src/test/java/com/enrollment/service/OfferingEnrollmentConcurrencyTest.java`:
+  - `concurrentDuplicateEnrollWhenSeatOpenProducesOneEnrolledAndElevenAlreadyEnrolled`
+  - `concurrentDuplicateEnrollWhenFullProducesOneWaitlistedAndElevenAlreadyWaitlisted`
+- **Disposition (`Accepted` / `Edited` / `Rejected`)**
+  - **Accepted:** Both 12-thread concurrent duplicate-enroll tests added as requested.
+- **How Resulting Work Was Verified**
+  Latest `./mvnw -B test` Surefire report results (`BUILD SUCCESS`, `3.918 s`):
+
+  | Test Class | Tests run | Failures | Errors | Skipped | Time |
+  | :--- | :---: | :---: | :---: | :---: | :---: |
+  | `com.enrollment.service.OfferingEnrollmentServiceTest` | 19 | 0 | 0 | 0 | 0.033 s |
+  | `com.enrollment.service.OfferingEnrollmentConcurrencyTest` | 4 | 0 | 0 | 0 | 0.054 s |
+  | `com.enrollment.web.OfferingControllerTest` | 14 | 0 | 0 | 0 | 0.337 s |
+  | `com.enrollment.web.EnrollmentApplicationIntegrationTest` | 1 | 0 | 0 | 0 | 1.553 s |
+  | **Total** | **38** | **0** | **0** | **0** | **3.918 s** |
+
+---
+
+### Entry 9 — `README.md` Walkthrough & Workspace Hygiene Audit (Antigravity)
+
+- **Prompt Used**
+  <details><summary>Prompt Used</summary>
+
+  **`README.md` prompt:**
+  ```text
+  Create a crisp, reviewer-friendly `README.md` in the repository root aligned strictly with `DESIGN.md` and the current codebase. Do NOT add Docker, cloud deployment, CI pipelines, or unrelated infrastructure sections.
+
+  ### Required Sections in `README.md`
+  1. Overview & Documentation Links
+  2. Prerequisites
+  3. Build & Run Commands
+  4. API Quick Reference & Seeded Learners
+  5. Copy-Pasteable `curl` Walkthrough
+  ```
+
+  **`AI_USAGE.md` & hygiene prompt:**
+  ```text
+  Create `AI_USAGE.md` in the repository root documenting our end-to-end AI-assisted engineering workflow with verification evidence.
+  [Grounding & hygiene rules: exact file names and Surefire counts; strip all sensitive or local-only details; run workspace hygiene search across tracked files and stop for final review before committing.]
+  ```
+
+  </details>
+- **AI Response / Summary**
+  Created `README.md` with all 5 required sections (overview/links, prerequisites, build/run commands, API quick reference & 10-learner seed table, and a 15-step sequential `curl` walkthrough with zero Docker/cloud/CI sections). Ran a workspace hygiene `grep` scan that flagged a machine-specific JDK path in `README.md`; replaced it with `export JAVA_HOME=/path/to/jdk-21` and re-ran the scan to confirm 0 matches across all authored files.
+- **Disposition (`Accepted` / `Edited` / `Rejected`)**
+  - **Accepted:** `README.md` structure, API reference table, seeded learner table, and 15-step `curl` walkthrough; `AI_USAGE.md` structure.
+  - **Rejected / Replaced:** Machine-specific local JDK path/vendor string in `README.md` replaced with portable `export JAVA_HOME=/path/to/jdk-21`.
+- **How Resulting Work Was Verified**
+  - Workspace `grep` hygiene scan across authored files returned `0` matches for local paths, JDK vendor path tokens, credentials, and raw metadata.
+  - Live `./mvnw spring-boot:run` and manual `curl` execution against port `8080`: **not executed by the agent** during the documentation pass (HTTP endpoints, status codes, JSON shapes, and runtime seed wiring verified programmatically via `MockMvc` in `OfferingControllerTest` and `EnrollmentApplicationIntegrationTest`; manual `curl` walkthrough marked `[PENDING HUMAN REVIEW]`).

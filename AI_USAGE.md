@@ -29,7 +29,8 @@ No raw PDFs, secrets, credentials, tokens, or local machine paths are included a
 | 6 | Controller code-review fix (`@RequestBody(required = false)`) | Antigravity | **Accepted** | `src/main/java/com/enrollment/web/OfferingController.java` | `./mvnw -B test-compile` → `BUILD SUCCESS` (`1.136 s`) |
 | 7 | JUnit 5 unit, concurrency, `MockMvc` & integration test suite | Antigravity | **Edited** (fixed empty-set AssertJ failure; flagged missing concurrent duplicate-enroll tests) | `OfferingEnrollmentServiceTest.java`, `OfferingEnrollmentConcurrencyTest.java`, `OfferingControllerTest.java`, `EnrollmentApplicationIntegrationTest.java` | `./mvnw -B test` → `35/36` → fixed → `36/36` `BUILD SUCCESS` (`3.725 s`) |
 | 8 | Concurrent duplicate-enroll tests (open seat & full offering) | Antigravity | **Accepted** | `src/test/java/com/enrollment/service/OfferingEnrollmentConcurrencyTest.java` | `./mvnw -B test` → `38/38` `BUILD SUCCESS` (`3.918 s`) |
-| 9 | `README.md` walkthrough & workspace hygiene audit | Antigravity | **Accepted** (structure, API table, `curl` walkthrough); **Rejected / Replaced** (local JDK path in `README.md`) | `README.md`, `AI_USAGE.md` | Workspace `grep` hygiene scan; manual `curl` `[PENDING HUMAN REVIEW]` |
+| 9 | `README.md` walkthrough & workspace hygiene audit | Antigravity | **Accepted** (structure, API table, `curl` walkthrough); **Rejected / Replaced** (local JDK path in `README.md`) | `README.md`, `AI_USAGE.md` | Workspace `grep` hygiene scan; live `curl` walkthrough executed in Entry 10 |
+| 10 | Live server startup & `curl` walkthrough verification | Antigravity | **Accepted** (verified live HTTP behavior; no code changes required) | Running app on `localhost:8080` (`OfferingController`, `OfferingConfig`, `OfferingExceptionHandler`) | `./mvnw -B spring-boot:run` + 17 live `curl` checks (`200`/`400`/`404`/`409`/`422`) |
 
 ---
 
@@ -314,4 +315,35 @@ No raw PDFs, secrets, credentials, tokens, or local machine paths are included a
   - **Rejected / Replaced:** Machine-specific local JDK path/vendor string in `README.md` replaced with portable `export JAVA_HOME=/path/to/jdk-21`.
 - **How Resulting Work Was Verified**
   - Workspace `grep` hygiene scan across authored files returned `0` matches for local paths, JDK vendor path tokens, credentials, and raw metadata.
-  - Live `./mvnw spring-boot:run` and manual `curl` execution against port `8080`: **not executed by the agent** during the documentation pass (HTTP endpoints, status codes, JSON shapes, and runtime seed wiring verified programmatically via `MockMvc` in `OfferingControllerTest` and `EnrollmentApplicationIntegrationTest`; manual `curl` walkthrough marked `[PENDING HUMAN REVIEW]`).
+  - Live `./mvnw spring-boot:run` and `curl` execution against port `8080` were **not** executed during this documentation pass (HTTP endpoints, status codes, JSON shapes, and runtime seed wiring were verified programmatically via `MockMvc` in `OfferingControllerTest` and `EnrollmentApplicationIntegrationTest`; live `curl` walkthrough completed in Entry 10).
+
+---
+
+### Entry 10 — Live Server Startup & `curl` Walkthrough Verification (Antigravity)
+
+- **Prompt Used**
+  <details><summary>Prompt Used</summary>
+
+  ```text
+  run the project and execute all the step mention in read me file
+  ```
+
+  </details>
+- **AI Response / Summary**
+  Verified port `8080` was free, started `./mvnw -B spring-boot:run` (`Tomcat started on port 8080` in `0.775 s`), and ran the full 15-step `curl` walkthrough from `README.md` plus a missing-body check (17 total HTTP requests). Left the server running on `http://localhost:8080` for interactive review.
+- **Disposition (`Accepted` / `Edited` / `Rejected`)**
+  - **Accepted:** All 17 live HTTP responses matched `DESIGN.md` and `README.md` verbatim; zero code or configuration changes required.
+- **How Resulting Work Was Verified**
+  Observed exact HTTP status codes and JSON payloads against `http://localhost:8080`:
+  - `GET /api/offering` (initial) → `200` (`enrolledCount: 0`, `availableSeats: 2`)
+  - `POST /api/offering/enroll` `L-101`, `L-102` → `200` `ENROLLED` (`1/2`, `2/2`)
+  - `POST /api/offering/enroll` `L-103`, `L-104` → `200` `WAITLISTED` (`waitlistPosition: 1`, `2`)
+  - `POST /api/offering/enroll` duplicate `L-101` → `409` `ALREADY_ENROLLED`; duplicate `L-103` → `409` `ALREADY_WAITLISTED` (`waitlistPosition: 1`)
+  - `POST /api/offering/enroll` ineligible `L-108` → `422` `PREREQUISITE_NOT_MET` (`["CS-201"]`)
+  - `POST /api/offering/enroll` unknown `L-999` → `404` `LEARNER_NOT_FOUND`
+  - `POST /api/offering/enroll` `{}`, `{malformed`, and missing body → `400` `INVALID_REQUEST`
+  - `POST /api/offering/drop` waitlisted `L-104` → `200` `DROPPED_FROM_WAITLIST`
+  - `POST /api/offering/enroll` `L-105` → `200` `WAITLISTED` (`waitlistPosition: 2`)
+  - `POST /api/offering/drop` enrolled `L-101` → `200` `DROPPED_FROM_COURSE` (`promotedLearnerId: "L-103"`)
+  - `POST /api/offering/drop` repeated `L-101` → `409` `NOT_ACTIVE`
+  - `GET /api/offering` (final) → `200` (`enrolledLearnerIds: ["L-102","L-103"]`, `waitlistLearnerIds: ["L-105"]`, `availableSeats: 0`)

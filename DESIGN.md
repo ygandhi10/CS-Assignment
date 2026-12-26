@@ -1,6 +1,6 @@
 # Technical Design Specification: Single-Offering Enrollment Service
 
-- **Status:** Final (ready for implementation)
+- **Status:** Implemented
 - **Runtime / Stack:** Java 21, Maven, Spring Boot Web (thin HTTP adapter only)
 - **Offering Scope:** `CS-301-FALL` (capacity `2`, prerequisites `CS-101`, `CS-201`)
 
@@ -171,7 +171,7 @@ Every completed operation (`enroll`, `drop`, or initial state) MUST uphold all s
 2. **Disjointness:** `E ∩ W = ∅` (no learner is simultaneously enrolled and waitlisted).
 3. **Uniqueness & normalization:** Every `id ∈ E ∪ W` is non-null, non-blank, trimmed, and appears at most once.
 4. **Admission eligibility:** A learner is added to `E` (directly or via promotion) or to `W` **only** if `P(id)` is `true` at the moment of transition. Ineligible learners are never enrolled or promoted.
-5. **Work-conserving (Skip-and-Retain):** Whenever `|E| < C`, **no currently eligible learner remains waitlisted** (`∀ id ∈ W: ¬P(id)`). Waitlisted learners whose eligibility lapsed stay in `W` at their original FIFO position rather than being evicted.
+5. **Skip-and-Retain at promotion:** Dropping an enrolled learner promotes the earliest currently eligible waitlisted learner; waitlisted learners whose eligibility lapsed are skipped in place and stay in `W` at their original FIFO position rather than being evicted. Promotion is triggered by a drop only.
 6. **Strict FIFO ordering:** Elements of `W` remain ordered by ascending initial waitlist-acceptance sequence. Duplicate enroll requests never reposition a learner; skipping an ineligible learner during promotion never moves them to the tail; removing any learner preserves the relative order of all remaining entries.
 7. **Deterministic snapshot consistency:** `snapshot()` returns a point-in-time view under the lock where `enrolledCount == enrolledLearnerIds.size()` and `availableSeats == C - enrolledCount`.
 
@@ -237,7 +237,7 @@ Every completed operation (`enroll`, `drop`, or initial state) MUST uphold all s
 | Decision / Assumption | Rationale & Tradeoff |
 | :--- | :--- |
 | **Skip-and-Retain on lapsed eligibility** | Preserves fairness/queue slot if eligibility changes temporarily. *Tradeoff:* Permanently ineligible waitlisted learners stay in `W` until explicitly dropped, making promotion scan `O(k)` over skipped head entries. |
-| **No automatic re-promotion on eligibility restoration** | The prototype exposes no transcript-update event hook; eligibility is re-evaluated on the next `drop()`-triggered promotion. *Tradeoff:* If a seat is already open (`|E| < C`) and a previously skipped learner later regains eligibility, they are not auto-promoted without a trigger. *(Worth flagging if future scope adds transcript mutation events.)* |
+| **No automatic re-promotion on eligibility restoration** | The prototype exposes no transcript-update event hook; eligibility is re-evaluated on the next `drop()`-triggered promotion. *Tradeoff:* If a seat is already open (`|E| < C`) and a previously skipped learner later regains eligibility, they are not auto-promoted without a trigger, and a new eligible enrollee may take that open seat before the next drop. The assessment does not state that eligibility changes after joining the waitlist, so this is a documented limitation of the chosen assumption rather than a specified requirement. *(Worth flagging if future scope adds transcript mutation events.)*|
 | **Pre-seeded runtime learners** | Authoritative prerequisite checking via `curl` without adding learner CRUD endpoints or trusting client payloads. *Tradeoff:* Hardcoded sample cohort for the HTTP runtime; unit tests always construct isolated repositories. |
 | **Unified `drop()` for enrolled & waitlisted** | Lets callers withdraw from either state cleanly through one endpoint while returning distinct sealed outcomes (`DroppedFromCourse` vs. `DroppedFromWaitlist`). *Tradeoff:* Clients must inspect `outcome` (not just HTTP `200`) to know whether a seat opened. |
 | **`LinkedHashSet` for both active sets** | Deterministic snapshot ordering and `O(1)` removal for waitlist drops without corrupting FIFO order. *Tradeoff:* Slight memory overhead over `HashSet`/`ArrayDeque` and `O(n)` numeric waitlist position lookup—negligible for a single-offering prototype. |
@@ -251,7 +251,7 @@ Every completed operation (`enroll`, `drop`, or initial state) MUST uphold all s
 
 - **Volatile in-memory state:** All enrollments, waitlist order, and learner records live in heap memory; a restart resets the offering to empty with the 10 seeded learners, and there is no audit log or crash recovery.
 - **Single-JVM, single-offering concurrency:** `ReentrantLock(true)` only serializes threads inside one process for `CS-301-FALL`. Horizontal scaling or multi-offering support would require per-offering isolation backed by database transactions/constraints (e.g., row locks or optimistic locking).
-- **No event-driven re-promotion:** Eligibility is re-checked only during an enrolled `drop()`. A waitlisted learner skipped for lapsed eligibility who later regains eligibility will not be auto-promoted into an already-open seat until another enrolled drop occurs.
+- **No event-driven re-promotion:** Eligibility is re-checked only during an enrolled `drop()`. A waitlisted learner skipped for lapsed eligibility who later regains eligibility will not be auto-promoted into an already-open seat until another enrolled drop occurs, and a new eligible enrollee may take that seat in the meantime. This scenario requires eligibility to change after waitlist join, which the assessment does not specify; it is unreachable with the seeded runtime learners, whose eligibility is fixed.
 - **No retroactive enrollment revocation:** Enrolled learners whose prerequisite records are later revoked remain seated until they drop.
 - **Unbounded waitlist & linear scans:** There is no waitlist cap, and both 1-based position lookup and skip-and-retain promotion scans are `O(n)` over `waitlist`. Fine for a small prototype, though long queues with many permanently ineligible entries would warrant indexing or a TTL/expiry policy.
 - **Lock-held repository lookup risk:** Calling `LearnerRepository.findById(...)` inside `ReentrantLock(true)` is safe only for fast in-memory lookups. Replacing it with a network or database repository without redesigning the critical section would stall all concurrent callers and risk timeouts.
@@ -259,7 +259,7 @@ Every completed operation (`enroll`, `drop`, or initial state) MUST uphold all s
 
 ---
 
-## 9. Planned Automated Test Matrix (Verification Target)
+## 9. Automated Test Matrix (Implemented)
 
 When implementing this design, automated tests (JUnit 5) will cover:
 1. **Available capacity:** Eligible learner enrolls directly; `enrolledCount` increments and snapshot reflects order.
@@ -270,4 +270,4 @@ When implementing this design, automated tests (JUnit 5) will cover:
 6. **Skip-and-Retain at promotion:** When a waitlisted learner's prerequisites are removed in the test repository before a drop, that learner is skipped in place, remains in `waitlist` at their original position, and the next eligible learner is promoted.
 7. **Waitlist, repeated & invalid drops:** Dropping a waitlisted learner removes them without promoting; dropping an already-dropped/non-active known learner returns `NotActive`; dropping an unknown learner returns `LearnerNotFound`; null/blank IDs return `InvalidRequest` with unchanged state.
 8. **Focused concurrency test:** Multiple threads concurrently invoking `enroll` and `drop` against a shared `OfferingEnrollmentService` assert that invariants 1–3 (`0 <= |E| <= C`, `E ∩ W = ∅`, no duplicates) and total-state consistency hold after completion.
-9. **Thin HTTP slice tests (`MockMvc`):** Required verification of exhaustive status-code mapping (`200`, `400`, `404`, `409`, `422`) and JSON shapes for all three endpoints; each test uses isolated service state so tests remain order-independent.
+9. **Thin HTTP slice tests (`MockMvc`):** Verification of exhaustive status-code mapping (`200`, `400`, `404`, `409`, `422`) and JSON shapes for all three endpoints; each test uses isolated service state so tests remain order-independent.
